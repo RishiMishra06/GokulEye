@@ -99,3 +99,43 @@ def test_llm_reports_busy_when_every_model_is_overloaded(monkeypatch):
         assert False, "expected an error"
     except server.HTTPException as e:
         assert e.status_code == 503 and "busy" in e.detail
+
+
+def test_llm_reports_usage_limit(monkeypatch):
+    _llm_env(monkeypatch)
+    monkeypatch.setattr(server.httpx, "post", lambda url, **kw: _Resp(429, {"error": {"message": "quota"}}))
+    try:
+        server.ask_llm("hi")
+        assert False, "expected an error"
+    except server.HTTPException as e:
+        assert e.status_code == 503 and "usage limit" in e.detail
+
+
+def test_llm_uses_second_key_after_usage_limit(monkeypatch):
+    _llm_env(monkeypatch)
+    monkeypatch.setenv("LLM_API_KEY_2", "k2")
+
+    def fake(url, headers=None, **kw):
+        if headers["x-goog-api-key"] == "k":
+            return _Resp(429, {"error": {"message": "quota"}})
+        return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "second key"}]}}]})
+
+    monkeypatch.setattr(server.httpx, "post", fake)
+    assert server.ask_llm("hi") == "second key"
+
+
+def test_chat_tries_the_fast_model_first(monkeypatch):
+    _llm_env(monkeypatch)
+    monkeypatch.setenv("LLM_MODEL_FAST", "quick")
+    calls = []
+
+    def fake(url, **kw):
+        calls.append(url)
+        return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+
+    monkeypatch.setattr(server.httpx, "post", fake)
+    assert server.ask_llm("hi", fast=True) == "ok" and "/quick:" in calls[0]
+
+
+def test_warm_endpoint():
+    assert client.get("/api/warm").status_code in (200, 503)
