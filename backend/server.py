@@ -127,8 +127,8 @@ def ask_llm(prompt: str, image_b64: str | None = None, fast: bool = False, level
     parts = [{"text": prompt}]
     if image_b64:
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": image_b64}})
-    models = [os.getenv("LLM_MODEL", "gemini-3.5-flash")] + [
-        m.strip() for m in os.getenv("LLM_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-flash-latest").split(",") if m.strip()]
+    models = [os.getenv("LLM_MODEL", "gemini-3.8-flash")] + [
+        m.strip() for m in os.getenv("LLM_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",") if m.strip()]
     if fast:                                                  # text questions: start with the quickest model
         quick = os.getenv("LLM_MODEL_FAST", "gemini-3.1-flash-lite")
         models = [quick] + [m for m in models if m != quick]
@@ -155,6 +155,7 @@ def ask_llm(prompt: str, image_b64: str | None = None, fast: bool = False, level
                     think = False                             # this model does not accept the speed option
                     continue
                 last, code = _error(r), r.status_code
+                print(f"LLM error model={model} key#{keys.index(key) + 1} status={code}: {last}", flush=True)
                 if r.status_code == 429:
                     quota = True                              # usage limit of this key: try the next key or model
                     break
@@ -163,10 +164,10 @@ def ask_llm(prompt: str, image_b64: str | None = None, fast: bool = False, level
                     time.sleep(attempt + 1)
                     continue
                 break                                         # key or model-name problem: try the next one
+    if quota:                                                 # report the limit even if another model also timed out
+        raise HTTPException(503, "The free usage limit of the language model has been reached for now. Please try again after some time. For emergencies call 1962. (service response: 429)")
     if busy:
         raise HTTPException(503, f"The language model service is busy right now. Please try again in a few seconds. (service response: {code})")
-    if quota:
-        raise HTTPException(503, "The free usage limit of the language model has been reached for now. Please try again after some time. (service response: 429)")
     raise HTTPException(502, f"Language model error: {last or 'no answer'}")
 
 
